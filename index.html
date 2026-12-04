@@ -1,0 +1,1129 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>きき上手AI</title>
+  <meta name="application-name" content="きき上手AI">
+  <meta name="apple-mobile-web-app-title" content="きき上手AI">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <style>
+    :root {
+      --primary: #06c755; /* LINE風グリーン */
+      --primary-dark: #05a546;
+      --accent: #2563eb;
+      --bg: #f3f4f6;
+      --card-bg: #ffffff;
+      --chat-bg: #7494c0;
+      --user-bubble: #8de055;
+      --ai-bubble: #ffffff;
+      --text: #1f2937;
+      --border: #d1d5db;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+
+    /* 画面固定を解除したヘッダー */
+    header {
+      background-color: #1e293b;
+      color: #fff;
+      padding: 14px 16px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+    }
+
+    .header-inner {
+      max-width: 840px;
+      margin: 0 auto;
+    }
+
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    header h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      font-size: 0.9rem;
+    }
+
+    @media (min-width: 768px) {
+      .settings-grid {
+        grid-template-columns: 1.2fr 1fr 1fr;
+      }
+    }
+
+    .setting-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .setting-item label {
+      font-size: 0.78rem;
+      color: #cbd5e1;
+    }
+
+    .setting-item input,
+    .setting-item select {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #334155;
+      color: #fff;
+      font-size: 0.9rem;
+      width: 100%;
+    }
+
+    .custom-model-input {
+      margin-top: 6px;
+      display: none;
+    }
+
+    .custom-model-input.visible {
+      display: block;
+    }
+
+    /* 混雑対策（折りたたみ式） */
+    details.spike-details {
+      margin-top: 12px;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.82rem;
+      color: #e2e8f0;
+    }
+
+    details.spike-details summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: #cbd5e1;
+      list-style: none;
+    }
+
+    details.spike-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .spike-options {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    @media (min-width: 768px) {
+      .spike-options {
+        flex-direction: row;
+        align-items: center;
+        gap: 16px;
+      }
+    }
+
+    .spike-options label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .container {
+      max-width: 840px;
+      margin: 14px auto;
+      padding: 0 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border-radius: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .card-header {
+      background: #f8fafc;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-badge {
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .card-body {
+      padding: 14px;
+    }
+
+    /* お待たせバナー */
+    .wait-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #eff6ff;
+      border: 1px solid #93c5fd;
+      color: #1e3a8a;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      flex-wrap: wrap;
+    }
+
+    .wait-banner.active {
+      display: flex;
+    }
+
+    .wait-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex: 1;
+    }
+
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border: 3px solid #bfdbfe;
+      border-top-color: #2563eb;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .wait-timer {
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: #dbeafe;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+    }
+
+    /* LINE風チャットエリア */
+    .chat-window {
+      background-color: var(--chat-bg);
+      height: 260px;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    @media (min-width: 768px) {
+      .chat-window {
+        height: 360px;
+        padding: 16px;
+        gap: 12px;
+      }
+    }
+
+    .message {
+      display: flex;
+      flex-direction: column;
+      max-width: 85%;
+    }
+
+    .message.user {
+      align-self: flex-end;
+      align-items: flex-end;
+    }
+
+    .message.ai {
+      align-self: flex-start;
+      align-items: flex-start;
+    }
+
+    .sender-name {
+      font-size: 0.7rem;
+      color: #f1f5f9;
+      margin-bottom: 2px;
+      padding: 0 4px;
+    }
+
+    .bubble {
+      padding: 10px 13px;
+      border-radius: 16px;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+    }
+
+    .message.user .bubble {
+      background-color: var(--user-bubble);
+      color: #111;
+      border-top-right-radius: 4px;
+    }
+
+    .message.ai .bubble {
+      background-color: var(--ai-bubble);
+      color: #111;
+      border-top-left-radius: 4px;
+    }
+
+    .chat-input-area {
+      display: flex;
+      gap: 8px;
+      padding: 10px;
+      background: #f8fafc;
+      border-top: 1px solid var(--border);
+    }
+
+    .chat-input-area textarea {
+      flex: 1;
+      resize: none;
+      height: 46px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-family: inherit;
+    }
+
+    .next-step-hint {
+      background: #fefce8;
+      border-top: 1px solid #fde047;
+      color: #854d0e;
+      padding: 8px 14px;
+      font-size: 0.82rem;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      transition: opacity 0.2s, background-color 0.2s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 40px;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-line {
+      background-color: var(--primary);
+      color: #fff;
+      white-space: nowrap;
+    }
+    .btn-line:hover:not(:disabled) {
+      background-color: var(--primary-dark);
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background-color: #1d4ed8;
+    }
+
+    .btn-outline {
+      background-color: #fff;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 12px;
+      font-size: 0.82rem;
+      min-height: 34px;
+    }
+    .btn-outline:hover:not(:disabled) {
+      background-color: #f1f5f9;
+    }
+
+    .btn-cancel {
+      background-color: #fee2e2;
+      border: 1px solid #fca5a5;
+      color: #991b1b;
+      padding: 6px 12px;
+      font-size: 0.8rem;
+      min-height: 32px;
+    }
+
+    textarea.code-area {
+      width: 100%;
+      min-height: 150px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: Consolas, Monaco, "Courier New", monospace;
+      font-size: 0.88rem;
+      background: #f8fafc;
+      color: #0f172a;
+      resize: vertical;
+    }
+
+    .result-box {
+      width: 100%;
+      min-height: 150px;
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #ffffff;
+      font-size: 0.95rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .followup-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    @media (min-width: 640px) {
+      .followup-form {
+        flex-direction: row;
+        align-items: stretch;
+      }
+    }
+
+    .followup-form textarea {
+      flex: 1;
+      min-height: 56px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.95rem;
+      resize: vertical;
+    }
+
+    .followup-list {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .followup-item {
+      padding: 12px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border-left: 4px solid var(--accent);
+      white-space: pre-wrap;
+      font-size: 0.92rem;
+    }
+
+    .followup-q {
+      font-weight: 700;
+      color: #1e3a8a;
+      margin-bottom: 6px;
+    }
+
+    .action-row {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    @media (min-width: 640px) {
+      .action-row {
+        flex-direction: row;
+        justify-content: flex-end;
+      }
+    }
+
+    .status-text {
+      font-size: 0.82rem;
+      color: #64748b;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div class="header-top">
+      <h1>💬 きき上手AI</h1>
+      <button type="button" class="btn-outline" style="background:#334155; color:#fff; border-color:#475569;" onclick="resetAll()">新規作成（リセット）</button>
+    </div>
+
+    <div class="settings-grid">
+      <div class="setting-item">
+        <label for="apiKey">Gemini APIキー（端末に自動保存）</label>
+        <input type="password" id="apiKey" placeholder="AIzaSy..." onchange="saveSettings()">
+      </div>
+      <div class="setting-item">
+        <label for="personaSelect">回答者のレベル（ペルソナ）</label>
+        <select id="personaSelect" onchange="saveSettings()">
+          <option value="middle_school">中学の先生（やさしい・具体例多め）</option>
+          <option value="high_school" selected>高校の先生（標準的・わかりやすく整理）</option>
+          <option value="professor">大学教授（専門的・論理的・網羅的）</option>
+          <option value="elementary">小学校の先生（超入門・専門用語なし）</option>
+        </select>
+      </div>
+      <div class="setting-item">
+        <label for="modelSelect">AIモデル</label>
+        <select id="modelSelect" onchange="handleModelSelectChange()">
+          <option value="gemini-3.5-flash-lite" selected>gemini-3.5-flash-lite</option>
+          <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+          <option value="custom">手入力...</option>
+        </select>
+        <input type="text" id="modelInput" class="custom-model-input" value="gemini-3.5-flash-lite" placeholder="モデル名を手入力" onchange="saveSettings()">
+      </div>
+    </div>
+
+    <details class="spike-details">
+      <summary>⚙️ 混雑（スパイク）対策の設定（タップで開閉）</summary>
+      <div class="spike-options">
+        <label>
+          <input type="checkbox" id="autoRetryCheck" checked onchange="saveSettings()">
+          混雑時に自動リトライ（最大3回）
+        </label>
+        <label>
+          <input type="checkbox" id="fallbackCheck" checked onchange="saveSettings()">
+          再試行失敗時に代替モデルへ自動切替
+        </label>
+      </div>
+    </details>
+  </div>
+</header>
+
+<div class="container">
+
+  <!-- 共通お待たせバナー -->
+  <div id="waitBanner" class="wait-banner" role="status" aria-live="polite">
+    <div class="wait-left">
+      <div class="spinner"></div>
+      <span id="waitMessage">AIが応答を準備しています...</span>
+      <span id="waitTimer" class="wait-timer">0.0s</span>
+    </div>
+    <button type="button" class="btn-cancel" onclick="cancelCurrentRequest()">中断</button>
+  </div>
+
+  <!-- STEP 1: LINE風チャット -->
+  <section class="card">
+    <div class="card-header">
+      <div class="card-title"><span class="step-badge">STEP 1</span> AIと相談（やりたいことを整理）</div>
+      <button type="button" class="btn-outline" onclick="clearChat()">履歴クリア</button>
+    </div>
+    <div class="chat-window" id="chatWindow">
+      <div class="message ai">
+        <div class="sender-name">きき上手AI（相談担当）</div>
+        <div class="bubble">こんにちは！AIに頼みたいことをざっくり教えてください。
+「旅行の計画を立てたい」「子どもに勉強を教えたい」「文章を直したい」など、思いつくままで大丈夫です。質問しながら一緒に整理しましょう！</div>
+      </div>
+    </div>
+    <div class="chat-input-area">
+      <textarea id="chatInput" placeholder="メッセージを入力（Shift+Enterで改行、Enterで送信）" onkeydown="handleChatKey(event)"></textarea>
+      <button type="button" class="btn-line" id="sendChatBtn" onclick="sendChatMessage()">送信</button>
+    </div>
+    <div class="next-step-hint">
+      <span>💡 相談で条件がまとまったら、自動で次に進むのではなく、下の <strong>STEP 2</strong> のボタンを押してください。</span>
+    </div>
+  </section>
+
+  <!-- STEP 2: 英文メタプロンプト作成 -->
+  <section class="card">
+    <div class="card-header">
+      <div class="card-title"><span class="step-badge">STEP 2</span> 英文メタプロンプト生成</div>
+      <button type="button" class="btn-primary" id="genMetaBtn" onclick="generateMetaPrompt()">✨ チャット内容から英文プロンプトを作成</button>
+    </div>
+    <div class="card-body">
+      <textarea id="metaPromptArea" class="code-area" placeholder="STEP 1のやり取りをもとに、ここに英語のメタプロンプトが生成されます。手動で微調整することも可能です。"></textarea>
+      <div class="action-row">
+        <button type="button" class="btn-outline" onclick="copyText('metaPromptArea')">英文をコピー</button>
+        <button type="button" class="btn-primary" id="execMetaBtn" onclick="executeMetaPrompt()">🚀 このプロンプトをAIに投げて初回回答を得る（和文）</button>
+      </div>
+      <div class="status-text" id="metaStatus"></div>
+    </div>
+  </section>
+
+  <!-- STEP 3: 初回回答表示（和文） -->
+  <section class="card">
+    <div class="card-header">
+      <div class="card-title"><span class="step-badge">STEP 3</span> AIからの初回回答（和文）</div>
+      <button type="button" class="btn-outline" onclick="copyElementText('initialResponseArea')">回答をコピー</button>
+    </div>
+    <div class="card-body">
+      <div id="initialResponseArea" class="result-box">ここに選択した先生レベル（ペルソナ）に合わせた日本語の回答が表示されます。</div>
+    </div>
+  </section>
+
+  <!-- STEP 4: 追加の確認・深掘り -->
+  <section class="card">
+    <div class="card-header">
+      <div class="card-title"><span class="step-badge">STEP 4</span> 回答に対する追加の確認・修正依頼</div>
+    </div>
+    <div class="card-body">
+      <div class="followup-form">
+        <textarea id="followupInput" placeholder="例：「もう少し具体例を増やしてください」「3番目の項目を詳しく教えて」など"></textarea>
+        <button type="button" class="btn-primary" id="followupBtn" onclick="sendFollowup()">追加質問する</button>
+      </div>
+      <div id="followupList" class="followup-list"></div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
+  const PERSONAS = {
+    elementary: {
+      label: "小学校の先生（超入門）",
+      enDesc: "an elementary school teacher who explains things very gently, avoiding technical jargon, using simple everyday analogies and step-by-step explanations suitable for a complete beginner.",
+      jaInstruction: "あなたは優しい小学校の先生です。難しい専門用語やカタカナ語は使わず、日常の身近なたとえ話を使って、誰にでも直感的にわかるようにステップバイステップで丁寧に日本語で回答してください。"
+    },
+    middle_school: {
+      label: "中学の先生（やさしい）",
+      enDesc: "a junior high school teacher who breaks down complex concepts into easy-to-understand language, providing clear concrete examples and friendly guidance.",
+      jaInstruction: "あなたは教え上手な中学校の先生です。専門用語はかみ砕いて説明し、具体的な例を交えながら、初心者にもわかりやすく親しみやすい日本語で回答してください。"
+    },
+    high_school: {
+      label: "高校の先生（標準的）",
+      enDesc: "a high school teacher who provides well-structured, clear, and practical explanations with logical organization and balanced depth.",
+      jaInstruction: "あなたは優秀な高校の先生です。要点を構造的に整理し、論理的かつ実践的でわかりやすい標準的な日本語で回答してください。"
+    },
+    professor: {
+      label: "大学教授（専門的）",
+      enDesc: "a university professor who provides rigorous, comprehensive, analytical, and deeply detailed explanations including theoretical background and nuances.",
+      jaInstruction: "あなたは専門分野の大学教授です。背景にある理論や構造、注意点も含め、論理的・網羅的かつ専門性の高い日本語で詳細に回答してください。"
+    }
+  };
+
+  let chatHistory = [];
+  let executionHistory = [];
+  let activeController = null;
+  let waitIntervalId = null;
+  let waitStartTime = 0;
+
+  window.onload = () => {
+    const savedKey = localStorage.getItem('gemini_meta_api_key');
+    const savedPersona = localStorage.getItem('gemini_meta_persona');
+    const savedModel = localStorage.getItem('gemini_meta_model') || DEFAULT_MODEL;
+    const savedRetry = localStorage.getItem('gemini_meta_auto_retry');
+    const savedFallback = localStorage.getItem('gemini_meta_fallback');
+
+    if (savedKey) document.getElementById('apiKey').value = savedKey;
+    if (savedPersona && PERSONAS[savedPersona]) {
+      document.getElementById('personaSelect').value = savedPersona;
+    }
+
+    const select = document.getElementById('modelSelect');
+    const inputEl = document.getElementById('modelInput');
+    inputEl.value = savedModel;
+
+    if ([...select.options].some(o => o.value === savedModel)) {
+      select.value = savedModel;
+      inputEl.classList.remove('visible');
+    } else {
+      select.value = 'custom';
+      inputEl.classList.add('visible');
+    }
+
+    if (savedRetry !== null) {
+      document.getElementById('autoRetryCheck').checked = savedRetry === 'true';
+    }
+    if (savedFallback !== null) {
+      document.getElementById('fallbackCheck').checked = savedFallback === 'true';
+    }
+  };
+
+  function getSelectedModel() {
+    const selectVal = document.getElementById('modelSelect').value;
+    if (selectVal === 'custom') {
+      return document.getElementById('modelInput').value.trim() || DEFAULT_MODEL;
+    }
+    return selectVal;
+  }
+
+  function saveSettings() {
+    localStorage.setItem('gemini_meta_api_key', document.getElementById('apiKey').value.trim());
+    localStorage.setItem('gemini_meta_persona', document.getElementById('personaSelect').value);
+    localStorage.setItem('gemini_meta_model', getSelectedModel());
+    localStorage.setItem('gemini_meta_auto_retry', String(document.getElementById('autoRetryCheck').checked));
+    localStorage.setItem('gemini_meta_fallback', String(document.getElementById('fallbackCheck').checked));
+  }
+
+  function handleModelSelectChange() {
+    const selectVal = document.getElementById('modelSelect').value;
+    const inputEl = document.getElementById('modelInput');
+    if (selectVal === 'custom') {
+      inputEl.classList.add('visible');
+      inputEl.focus();
+    } else {
+      inputEl.classList.remove('visible');
+      inputEl.value = selectVal;
+      saveSettings();
+    }
+  }
+
+  // お待たせ表示制御
+  function startWaitBanner(initialMessage) {
+    const banner = document.getElementById('waitBanner');
+    const msgEl = document.getElementById('waitMessage');
+    const timerEl = document.getElementById('waitTimer');
+
+    msgEl.textContent = initialMessage;
+    timerEl.textContent = '0.0s';
+    banner.classList.add('active');
+    waitStartTime = performance.now();
+
+    if (waitIntervalId) clearInterval(waitIntervalId);
+    waitIntervalId = setInterval(() => {
+      const elapsed = ((performance.now() - waitStartTime) / 1000).toFixed(1);
+      timerEl.textContent = `${elapsed}s`;
+    }, 100);
+  }
+
+  function updateWaitBanner(message) {
+    document.getElementById('waitMessage').textContent = message;
+  }
+
+  function stopWaitBanner() {
+    if (waitIntervalId) {
+      clearInterval(waitIntervalId);
+      waitIntervalId = null;
+    }
+    document.getElementById('waitBanner').classList.remove('active');
+    activeController = null;
+  }
+
+  function cancelCurrentRequest() {
+    if (activeController) {
+      activeController.abort();
+    }
+  }
+
+  function sleepWithAbort(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('処理が中断されました。', 'AbortError'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException('処理が中断されました。', 'AbortError'));
+      };
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  function isTransientError(status, message = '') {
+    if ([408, 429, 500, 502, 503, 504].includes(status)) return true;
+    const lower = message.toLowerCase();
+    return (
+      lower.includes('overload') ||
+      lower.includes('resource exhausted') ||
+      lower.includes('rate limit') ||
+      lower.includes('quota') ||
+      lower.includes('unavailable') ||
+      lower.includes('deadline') ||
+      lower.includes('network')
+    );
+  }
+
+  async function fetchSingleModel(model, contents, systemInstructionText, signal) {
+    const apiKey = document.getElementById('apiKey').value.trim();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const payload = {
+      contents: contents,
+      generationConfig: {
+        temperature: 0.7
+      }
+    };
+
+    if (systemInstructionText) {
+      payload.systemInstruction = {
+        parts: [{ text: systemInstructionText }]
+      };
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errMsg = data.error?.message || `HTTP ${response.status} エラー`;
+      const err = new Error(errMsg);
+      err.status = response.status;
+      err.transient = isTransientError(response.status, errMsg);
+      throw err;
+    }
+
+    return data.candidates?.[0]?.content?.parts?.[0]?.text || '（応答が空でした）';
+  }
+
+  // スパイク対策付き Gemini API 呼び出し
+  async function callGeminiAPI(contents, systemInstructionText, onProgress) {
+    const apiKey = document.getElementById('apiKey').value.trim();
+    const primaryModel = getSelectedModel();
+    const autoRetry = document.getElementById('autoRetryCheck').checked;
+    const useFallback = document.getElementById('fallbackCheck').checked;
+
+    if (!apiKey) {
+      alert('画面上部の「Gemini APIキー」を入力してください。');
+      document.getElementById('apiKey').focus();
+      throw new Error('APIキー未設定');
+    }
+
+    const modelsToTry = [primaryModel];
+    if (useFallback) {
+      const fallbackModel = primaryModel === 'gemini-3.5-flash-lite'
+        ? 'gemini-3.5-flash'
+        : (primaryModel === 'gemini-3.5-flash' ? 'gemini-3.5-flash-lite' : null);
+      if (fallbackModel && !modelsToTry.includes(fallbackModel)) {
+        modelsToTry.push(fallbackModel);
+      }
+    }
+
+    activeController = new AbortController();
+    const maxRetries = autoRetry ? 3 : 0;
+    const notify = (msg) => {
+      updateWaitBanner(msg);
+      if (typeof onProgress === 'function') onProgress(msg);
+    };
+
+    startWaitBanner(`${primaryModel} に接続中...`);
+
+    try {
+      let lastError = null;
+
+      for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+        const model = modelsToTry[mIdx];
+        if (mIdx > 0) {
+          notify(`混雑が続いているため、代替モデル（${model}）へ切り替えて再試行中...`);
+        }
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          try {
+            if (attempt === 0) {
+              notify(`${model} で応答を生成中...`);
+            } else {
+              notify(`${model} が混雑中のため再試行中（${attempt}/${maxRetries}回目）...`);
+            }
+            return await fetchSingleModel(model, contents, systemInstructionText, activeController.signal);
+          } catch (err) {
+            if (err.name === 'AbortError') {
+              throw new Error('リクエストを中断しました。');
+            }
+            lastError = err;
+            if (err.transient && attempt < maxRetries) {
+              const baseDelay = 1500 * Math.pow(2, attempt);
+              const jitter = Math.floor(Math.random() * 500);
+              const waitMs = baseDelay + jitter;
+              notify(`アクセス集中を検知（${err.status || '混雑'}）。${(waitMs / 1000).toFixed(1)}秒後に再試行（${attempt + 1}/${maxRetries}）...`);
+              await sleepWithAbort(waitMs, activeController.signal);
+              continue;
+            }
+            break;
+          }
+        }
+      }
+
+      throw lastError || new Error('応答を取得できませんでした。');
+    } finally {
+      stopWaitBanner();
+    }
+  }
+
+  // STEP 1: チャット送信
+  function handleChatKey(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendChatMessage();
+    }
+  }
+
+  async function sendChatMessage() {
+    const inputEl = document.getElementById('chatInput');
+    const text = inputEl.value.trim();
+    if (!text) return;
+
+    const sendBtn = document.getElementById('sendChatBtn');
+    inputEl.value = '';
+    sendBtn.disabled = true;
+
+    appendBubble('user', text);
+    chatHistory.push({ role: 'user', parts: [{ text: text }] });
+
+    const sysPrompt = `あなたはユーザーがAIに依頼したい内容（プロンプトの要件）をヒアリングして整理する優秀な壁打ちアシスタント「きき上手AI」です。
+LINEのメッセージのように、簡潔で親しみやすい日本語で返答してください。
+
+【重要なルール】
+1. あなたは要件のヒアリング専用です。あなた自身が本題の成果物（計画表や文章など）を作成してはいけません。
+2. ユーザーの曖昧な要望に対して、目的・対象・条件・出力形式などを引き出すための質問を1〜2個ずつ投げかけてください。
+3. 「少々お待ちください」「作成しますね」「準備します」「しばらくお待ちください」など、ユーザーが画面の前で待機してしまう表現は絶対に使わないでください。
+4. 要件が十分にまとまったと判断したら、確認した条件を簡潔にまとめ、「条件がそろいました！下の『STEP 2』にある『✨ チャット内容から英文プロンプトを作成』ボタンを押してください。」と明確に次のボタン操作を案内してください。`;
+
+    try {
+      const reply = await callGeminiAPI(chatHistory, sysPrompt);
+      appendBubble('ai', reply);
+      chatHistory.push({ role: 'model', parts: [{ text: reply }] });
+    } catch (err) {
+      appendBubble('ai', `エラー: ${err.message}`);
+    } finally {
+      sendBtn.disabled = false;
+      inputEl.focus();
+    }
+  }
+
+  function appendBubble(role, text) {
+    const win = document.getElementById('chatWindow');
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `message ${role}`;
+
+    const nameDiv = document.createElement('div');
+    nameDiv.className = 'sender-name';
+    nameDiv.textContent = role === 'user' ? 'あなた' : 'きき上手AI（相談担当）';
+
+    const bubbleDiv = document.createElement('div');
+    bubbleDiv.className = 'bubble';
+    bubbleDiv.textContent = text;
+
+    msgDiv.appendChild(nameDiv);
+    msgDiv.appendChild(bubbleDiv);
+    win.appendChild(msgDiv);
+    win.scrollTop = win.scrollHeight;
+  }
+
+  function clearChat() {
+    chatHistory = [];
+    const win = document.getElementById('chatWindow');
+    win.innerHTML = `
+      <div class="message ai">
+        <div class="sender-name">きき上手AI（相談担当）</div>
+        <div class="bubble">チャット履歴をクリアしました。新しく相談したいことを入力してください！</div>
+      </div>
+    `;
+  }
+
+  // STEP 2: 英文メタプロンプト生成
+  async function generateMetaPrompt() {
+    if (chatHistory.length === 0) {
+      alert('まずはSTEP 1のチャットでAIとやり取りを行ってください。');
+      return;
+    }
+
+    const btn = document.getElementById('genMetaBtn');
+    const area = document.getElementById('metaPromptArea');
+    const status = document.getElementById('metaStatus');
+
+    btn.disabled = true;
+    status.textContent = 'チャット履歴を分析し、英文メタプロンプトを作成中...';
+
+    const personaKey = document.getElementById('personaSelect').value;
+    const personaInfo = PERSONAS[personaKey];
+    const conversationLog = chatHistory.map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.parts[0].text}`).join('\n');
+
+    const metaGenPrompt = `Based on the following conversation between a user and an assistant, create a comprehensive, high-precision meta-prompt in ENGLISH that will instruct an AI to fulfill the user's ultimate goal.
+
+[Requirements for the Meta-Prompt]
+1. Write the entire meta-prompt strictly in clear, structured ENGLISH.
+2. Include sections such as: # Role & Persona, # Objective, # Context & Requirements, # Constraints, and # Output Format.
+3. For the # Role & Persona section, explicitly define the AI's persona as: ${personaInfo.enDesc}
+4. For the # Output Format section, explicitly instruct the AI to write its final response strictly in natural JAPANESE (日本語).
+5. Output ONLY the meta-prompt text without any introductory or concluding remarks.
+
+[Conversation Log]
+${conversationLog}`;
+
+    try {
+      const result = await callGeminiAPI(
+        [{ role: 'user', parts: [{ text: metaGenPrompt }] }],
+        'You are an expert Prompt Engineer.',
+        (msg) => { status.textContent = msg; }
+      );
+      area.value = result.trim();
+      status.textContent = '英文メタプロンプトの作成が完了しました。内容を確認・編集して「初回回答を得る」を押してください。';
+    } catch (err) {
+      status.textContent = `エラー: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // STEP 3: メタプロンプトを実行して和文初回回答を取得
+  async function executeMetaPrompt() {
+    const metaPrompt = document.getElementById('metaPromptArea').value.trim();
+    if (!metaPrompt) {
+      alert('STEP 2で英文メタプロンプトを作成または入力してください。');
+      return;
+    }
+
+    const btn = document.getElementById('execMetaBtn');
+    const resArea = document.getElementById('initialResponseArea');
+    const status = document.getElementById('metaStatus');
+
+    btn.disabled = true;
+    resArea.textContent = 'AIが回答を生成しています...';
+    status.textContent = 'メタプロンプトを実行中...';
+
+    const personaKey = document.getElementById('personaSelect').value;
+    const personaInfo = PERSONAS[personaKey];
+
+    executionHistory = [{ role: 'user', parts: [{ text: metaPrompt }] }];
+    const sysInstruction = `${personaInfo.jaInstruction}\n必ず日本語（和文）でわかりやすく回答してください。`;
+
+    try {
+      const reply = await callGeminiAPI(
+        executionHistory,
+        sysInstruction,
+        (msg) => { status.textContent = msg; }
+      );
+      resArea.textContent = reply;
+      executionHistory.push({ role: 'model', parts: [{ text: reply }] });
+      document.getElementById('followupList').innerHTML = '';
+      status.textContent = '初回回答の生成が完了しました。';
+    } catch (err) {
+      resArea.textContent = `エラーが発生しました: ${err.message}`;
+      status.textContent = '';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // STEP 4: 初回回答に対する追加確認
+  async function sendFollowup() {
+    if (executionHistory.length === 0) {
+      alert('先にSTEP 3で初回回答を生成してください。');
+      return;
+    }
+
+    const inputEl = document.getElementById('followupInput');
+    const question = inputEl.value.trim();
+    if (!question) return;
+
+    const btn = document.getElementById('followupBtn');
+    const listEl = document.getElementById('followupList');
+
+    btn.disabled = true;
+    inputEl.value = '';
+
+    const itemDiv = document.createElement('div');
+    itemDiv.className = 'followup-item';
+    itemDiv.innerHTML = `<div class="followup-q">Q. ${escapeHtml(question)}</div><div class="followup-a">回答を作成中...</div>`;
+    listEl.appendChild(itemDiv);
+
+    const personaKey = document.getElementById('personaSelect').value;
+    const personaInfo = PERSONAS[personaKey];
+    const sysInstruction = `${personaInfo.jaInstruction}\nこれまでの文脈を踏まえ、日本語（和文）で回答してください。`;
+
+    executionHistory.push({ role: 'user', parts: [{ text: question }] });
+
+    try {
+      const reply = await callGeminiAPI(
+        executionHistory,
+        sysInstruction,
+        (msg) => { itemDiv.querySelector('.followup-a').textContent = msg; }
+      );
+      itemDiv.querySelector('.followup-a').textContent = reply;
+      executionHistory.push({ role: 'model', parts: [{ text: reply }] });
+    } catch (err) {
+      itemDiv.querySelector('.followup-a').textContent = `エラー: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ユーティリティ
+  function copyText(textareaId) {
+    const el = document.getElementById(textareaId);
+    if (!el.value) return;
+    navigator.clipboard.writeText(el.value);
+    alert('コピーしました！');
+  }
+
+  function copyElementText(elementId) {
+    const el = document.getElementById(elementId);
+    if (!el.textContent) return;
+    navigator.clipboard.writeText(el.textContent);
+    alert('コピーしました！');
+  }
+
+  function escapeHtml(str) {
+    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  function resetAll() {
+    if (!confirm('チャット履歴・プロンプト・回答をすべてクリアして最初からやり直しますか？（APIキーと設定は保持されます）')) return;
+    clearChat();
+    executionHistory = [];
+    document.getElementById('metaPromptArea').value = '';
+    document.getElementById('metaStatus').textContent = '';
+    document.getElementById('initialResponseArea').textContent = 'ここに選択した先生レベル（ペルソナ）に合わせた日本語の回答が表示されます。';
+    document.getElementById('followupList').innerHTML = '';
+    document.getElementById('followupInput').value = '';
+  }
+</script>
+
+</body>
+</html>
