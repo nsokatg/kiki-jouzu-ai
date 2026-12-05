@@ -714,10 +714,11 @@
   let waitIntervalId = null;
   let waitStartTime = 0;
 
-  // 音声認識関連
+  // 音声認識関連（スタック防止・切替安定化版）
   const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
   let activeVoiceTarget = null; // { inputId, btnId, statusId, baseText }
+  let isStoppingVoice = false;
 
   window.onload = () => {
     const savedKey = localStorage.getItem('gemini_meta_api_key');
@@ -755,21 +756,21 @@
 
   function initVoiceRecognition() {
     if (!SpeechRecognitionAPI) {
-      // 非対応ブラウザでは音声ボタンを隠す
       ['chatVoiceBtn', 'followupVoiceBtn'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
       });
-      return;
     }
+  }
 
-    recognition = new SpeechRecognitionAPI();
-    recognition.lang = 'ja-JP';
-    recognition.interimResults = true;
-    recognition.continuous = true;
+  function createRecognitionInstance(target) {
+    const rec = new SpeechRecognitionAPI();
+    rec.lang = 'ja-JP';
+    rec.interimResults = true;
+    rec.continuous = false;
 
-    recognition.onresult = (event) => {
-      if (!activeVoiceTarget) return;
+    rec.onresult = (event) => {
+      if (!activeVoiceTarget || activeVoiceTarget.inputId !== target.inputId) return;
       let finalTranscript = '';
       let interimTranscript = '';
 
@@ -782,41 +783,102 @@
         }
       }
 
-      const inputEl = document.getElementById(activeVoiceTarget.inputId);
-      const prefix = activeVoiceTarget.baseText ? activeVoiceTarget.baseText + ' ' : '';
-      inputEl.value = prefix + finalTranscript + interimTranscript;
+      const inputEl = document.getElementById(target.inputId);
+      if (inputEl) {
+        const prefix = target.baseText ? target.baseText + ' ' : '';
+        inputEl.value = prefix + finalTranscript + interimTranscript;
+      }
     };
 
-    recognition.onerror = (event) => {
+    rec.onerror = (event) => {
       if (event.error === 'not-allowed') {
         alert('マイクの使用が許可されていません。ブラウザの設定でマイクのアクセスを許可してください。');
+      } else if (event.error === 'audio-capture') {
+        alert('マイクを検出できません。別のアプリがマイクを使用中か確認してください。');
       } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
         alert(`音声認識エラー: ${event.error}`);
       }
-      stopVoiceInput();
+      cleanupVoiceUI(target, true);
     };
 
-    recognition.onend = () => {
-      // 意図せず途切れた場合も含めてUIを通常状態に戻す
-      if (activeVoiceTarget) {
-        stopVoiceInput(true);
+    rec.onend = () => {
+      if (activeVoiceTarget && activeVoiceTarget.inputId === target.inputId && !isStoppingVoice) {
+        const inputEl = document.getElementById(target.inputId);
+        target.baseText = inputEl ? inputEl.value.trim() : target.baseText;
+        try {
+          rec.start();
+          return;
+        } catch (e) {
+          // 再開できない場合は停止状態へ戻す
+        }
       }
+      cleanupVoiceUI(target, false);
     };
+
+    return rec;
+  }
+
+  function cleanupVoiceUI(target, focusInput = false) {
+    const btnEl = document.getElementById(target.btnId);
+    const statusEl = document.getElementById(target.statusId);
+    const inputEl = document.getElementById(target.inputId);
+
+    if (btnEl) {
+      btnEl.classList.remove('recording');
+      btnEl.textContent = '🎤 音声';
+      btnEl.disabled = false;
+    }
+    if (statusEl) {
+      statusEl.classList.remove('active');
+    }
+    if (activeVoiceTarget && activeVoiceTarget.inputId === target.inputId) {
+      activeVoiceTarget = null;
+    }
+    isStoppingVoice = false;
+
+    if (focusInput && inputEl) {
+      inputEl.focus();
+    }
+  }
+
+  function stopVoiceInput() {
+    if (!activeVoiceTarget) return;
+    const currentTarget = activeVoiceTarget;
+    isStoppingVoice = true;
+
+    if (recognition) {
+      const oldRec = recognition;
+      recognition = null;
+      oldRec.onresult = null;
+      oldRec.onerror = null;
+      oldRec.onend = null;
+      try {
+        oldRec.abort();
+      } catch (e) {
+        try {
+          oldRec.stop();
+        } catch (e2) {
+          // 無視
+        }
+      }
+    }
+
+    cleanupVoiceUI(currentTarget, true);
   }
 
   function toggleVoiceInput(inputId, btnId, statusId) {
-    if (!recognition) {
+    if (!SpeechRecognitionAPI) {
       alert('お使いのブラウザは音声入力に対応していません。');
       return;
     }
 
-    // すでに同じ欄で録音中なら停止
+    // 同じ欄で録音中なら停止
     if (activeVoiceTarget && activeVoiceTarget.inputId === inputId) {
       stopVoiceInput();
       return;
     }
 
-    // 別の欄で録音中だった場合は先に停止
+    // 別の欄で録音中なら先に停止
     if (activeVoiceTarget) {
       stopVoiceInput();
     }
@@ -825,50 +887,31 @@
     const btnEl = document.getElementById(btnId);
     const statusEl = document.getElementById(statusId);
 
-    activeVoiceTarget = {
+    const target = {
       inputId,
       btnId,
       statusId,
-      baseText: inputEl.value.trim()
+      baseText: inputEl ? inputEl.value.trim() : ''
     };
 
-    btnEl.classList.add('recording');
-    btnEl.textContent = '⏹ 停止';
-    if (statusEl) statusEl.classList.add('active');
+    activeVoiceTarget = target;
+    isStoppingVoice = false;
+
+    if (btnEl) {
+      btnEl.classList.add('recording');
+      btnEl.textContent = '⏹ 停止';
+    }
+    if (statusEl) {
+      statusEl.classList.add('active');
+    }
+
+    recognition = createRecognitionInstance(target);
 
     try {
       recognition.start();
     } catch (e) {
       stopVoiceInput();
-    }
-  }
-
-  function stopVoiceInput(fromOnEnd = false) {
-    if (!activeVoiceTarget) return;
-    const { inputId, btnId, statusId } = activeVoiceTarget;
-    activeVoiceTarget = null;
-
-    const btnEl = document.getElementById(btnId);
-    const statusEl = document.getElementById(statusId);
-    const inputEl = document.getElementById(inputId);
-
-    if (btnEl) {
-      btnEl.classList.remove('recording');
-      btnEl.textContent = '🎤 音声';
-    }
-    if (statusEl) {
-      statusEl.classList.remove('active');
-    }
-    if (inputEl) {
-      inputEl.focus();
-    }
-
-    if (!fromOnEnd && recognition) {
-      try {
-        recognition.stop();
-      } catch (e) {
-        // すでに停止済みの場合は無視
-      }
+      alert('音声入力を開始できませんでした。もう一度ボタンを押してください。');
     }
   }
 
@@ -1305,6 +1348,7 @@ ${conversationLog}`;
 
   function resetAll() {
     if (!confirm('チャット履歴・プロンプト・回答をすべてクリアして最初からやり直しますか？（APIキーと設定は保持されます）')) return;
+    if (activeVoiceTarget) stopVoiceInput();
     clearChat();
     executionHistory = [];
     document.getElementById('metaPromptArea').value = '';
