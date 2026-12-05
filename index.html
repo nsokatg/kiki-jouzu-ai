@@ -714,11 +714,12 @@
   let waitIntervalId = null;
   let waitStartTime = 0;
 
-  // 音声認識関連（スタック防止・切替安定化版）
+  // 音声認識関連（2ターン目以降の認識再開安定化版）
   const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
-  let activeVoiceTarget = null; // { inputId, btnId, statusId, baseText }
+  let activeVoiceTarget = null; // { inputId, btnId, statusId, baseText, confirmedText }
   let isStoppingVoice = false;
+  let restartTimerId = null;
 
   window.onload = () => {
     const savedKey = localStorage.getItem('gemini_meta_api_key');
@@ -763,62 +764,122 @@
     }
   }
 
-  function createRecognitionInstance(target) {
+  function clearRestartTimer() {
+    if (restartTimerId !== null) {
+      clearTimeout(restartTimerId);
+      restartTimerId = null;
+    }
+  }
+
+  function updateInputFromVoice(target, interimTranscript = '') {
+    const inputEl = document.getElementById(target.inputId);
+    if (!inputEl) return;
+    const parts = [target.baseText, target.confirmedText, interimTranscript].filter(Boolean);
+    inputEl.value = parts.join(' ').trim();
+  }
+
+  function startRecognitionSession(target) {
+    if (!activeVoiceTarget || activeVoiceTarget.inputId !== target.inputId || isStoppingVoice) {
+      return;
+    }
+
     const rec = new SpeechRecognitionAPI();
     rec.lang = 'ja-JP';
     rec.interimResults = true;
     rec.continuous = false;
 
-    rec.onresult = (event) => {
-      if (!activeVoiceTarget || activeVoiceTarget.inputId !== target.inputId) return;
-      let finalTranscript = '';
-      let interimTranscript = '';
+    let sessionFinal = '';
 
-      for (let i = 0; i < event.results.length; i++) {
+    rec.onresult = (event) => {
+      if (!activeVoiceTarget || activeVoiceTarget.inputId !== target.inputId || isStoppingVoice) return;
+
+      let finalText = '';
+      let interimText = '';
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
         const transcript = event.results[i][0].transcript;
         if (event.results[i].isFinal) {
-          finalTranscript += transcript;
+          finalText += transcript;
         } else {
-          interimTranscript += transcript;
+          interimText += transcript;
         }
       }
 
+      if (finalText) {
+        sessionFinal += finalText;
+      }
+
+      const combinedConfirmed = [target.confirmedText, sessionFinal].filter(Boolean).join('');
       const inputEl = document.getElementById(target.inputId);
       if (inputEl) {
         const prefix = target.baseText ? target.baseText + ' ' : '';
-        inputEl.value = prefix + finalTranscript + interimTranscript;
+        inputEl.value = (prefix + combinedConfirmed + interimText).trim();
       }
     };
 
     rec.onerror = (event) => {
+      if (isStoppingVoice) return;
+
       if (event.error === 'not-allowed') {
         alert('マイクの使用が許可されていません。ブラウザの設定でマイクのアクセスを許可してください。');
-      } else if (event.error === 'audio-capture') {
-        alert('マイクを検出できません。別のアプリがマイクを使用中か確認してください。');
-      } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
-        alert(`音声認識エラー: ${event.error}`);
+        stopVoiceInput();
+        return;
       }
-      cleanupVoiceUI(target, true);
+      if (event.error === 'audio-capture') {
+        alert('マイクを検出できません。別のアプリがマイクを使用中か確認してください。');
+        stopVoiceInput();
+        return;
+      }
+      if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        alert(`音声認識エラー: ${event.error}`);
+        stopVoiceInput();
+        return;
+      }
+
+      if (sessionFinal) {
+        target.confirmedText = [target.confirmedText, sessionFinal].filter(Boolean).join('');
+      }
     };
 
     rec.onend = () => {
-      if (activeVoiceTarget && activeVoiceTarget.inputId === target.inputId && !isStoppingVoice) {
-        const inputEl = document.getElementById(target.inputId);
-        target.baseText = inputEl ? inputEl.value.trim() : target.baseText;
-        try {
-          rec.start();
-          return;
-        } catch (e) {
-          // 再開できない場合は停止状態へ戻す
-        }
+      if (recognition === rec) {
+        recognition = null;
       }
-      cleanupVoiceUI(target, false);
+
+      if (sessionFinal) {
+        target.confirmedText = [target.confirmedText, sessionFinal].filter(Boolean).join('');
+        updateInputFromVoice(target, '');
+      }
+
+      if (!activeVoiceTarget || activeVoiceTarget.inputId !== target.inputId || isStoppingVoice) {
+        cleanupVoiceUI(target, true);
+        return;
+      }
+
+      clearRestartTimer();
+      restartTimerId = setTimeout(() => {
+        restartTimerId = null;
+        if (!activeVoiceTarget || activeVoiceTarget.inputId !== target.inputId || isStoppingVoice) {
+          cleanupVoiceUI(target, true);
+          return;
+        }
+        startRecognitionSession(target);
+      }, 350);
     };
 
-    return rec;
+    recognition = rec;
+
+    try {
+      rec.start();
+    } catch (e) {
+      cleanupVoiceUI(target, true);
+      alert('音声入力を再開できませんでした。もう一度ボタンを押してください。');
+    }
   }
 
   function cleanupVoiceUI(target, focusInput = false) {
+    clearRestartTimer();
+
     const btnEl = document.getElementById(target.btnId);
     const statusEl = document.getElementById(target.statusId);
     const inputEl = document.getElementById(target.inputId);
@@ -842,9 +903,11 @@
   }
 
   function stopVoiceInput() {
-    if (!activeVoiceTarget) return;
-    const currentTarget = activeVoiceTarget;
+    clearRestartTimer();
     isStoppingVoice = true;
+
+    const currentTarget = activeVoiceTarget;
+    activeVoiceTarget = null;
 
     if (recognition) {
       const oldRec = recognition;
@@ -863,7 +926,11 @@
       }
     }
 
-    cleanupVoiceUI(currentTarget, true);
+    if (currentTarget) {
+      cleanupVoiceUI(currentTarget, true);
+    } else {
+      isStoppingVoice = false;
+    }
   }
 
   function toggleVoiceInput(inputId, btnId, statusId) {
@@ -872,14 +939,12 @@
       return;
     }
 
-    // 同じ欄で録音中なら停止
     if (activeVoiceTarget && activeVoiceTarget.inputId === inputId) {
       stopVoiceInput();
       return;
     }
 
-    // 別の欄で録音中なら先に停止
-    if (activeVoiceTarget) {
+    if (activeVoiceTarget || recognition || restartTimerId !== null) {
       stopVoiceInput();
     }
 
@@ -891,7 +956,8 @@
       inputId,
       btnId,
       statusId,
-      baseText: inputEl ? inputEl.value.trim() : ''
+      baseText: inputEl ? inputEl.value.trim() : '',
+      confirmedText: ''
     };
 
     activeVoiceTarget = target;
@@ -905,14 +971,7 @@
       statusEl.classList.add('active');
     }
 
-    recognition = createRecognitionInstance(target);
-
-    try {
-      recognition.start();
-    } catch (e) {
-      stopVoiceInput();
-      alert('音声入力を開始できませんでした。もう一度ボタンを押してください。');
-    }
+    startRecognitionSession(target);
   }
 
   function getSelectedModel() {
