@@ -321,10 +321,11 @@
 
     .chat-input-area {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       padding: 10px;
       background: #f8fafc;
       border-top: 1px solid var(--border);
+      align-items: stretch;
     }
 
     .chat-input-area textarea {
@@ -336,6 +337,22 @@
       border-radius: 8px;
       font-size: 0.95rem;
       font-family: inherit;
+    }
+
+    .voice-status {
+      display: none;
+      background: #fef2f2;
+      color: #b91c1c;
+      border-top: 1px solid #fecaca;
+      padding: 6px 14px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .voice-status.active {
+      display: flex;
     }
 
     .next-step-hint {
@@ -373,6 +390,28 @@
     }
     .btn-line:hover:not(:disabled) {
       background-color: var(--primary-dark);
+    }
+
+    .btn-voice {
+      background-color: #ffffff;
+      border: 1px solid var(--border);
+      color: var(--text);
+      white-space: nowrap;
+      padding: 8px 12px;
+    }
+    .btn-voice:hover:not(:disabled) {
+      background-color: #f1f5f9;
+    }
+    .btn-voice.recording {
+      background-color: #dc2626;
+      border-color: #dc2626;
+      color: #ffffff;
+      animation: pulse-rec 1.2s infinite;
+    }
+
+    @keyframes pulse-rec {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.72; }
     }
 
     .btn-primary {
@@ -451,6 +490,16 @@
       font-family: inherit;
       font-size: 0.95rem;
       resize: vertical;
+    }
+
+    .followup-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .followup-actions button {
+      flex: 1;
+      white-space: nowrap;
     }
 
     .followup-list {
@@ -568,11 +617,15 @@
       <div class="message ai">
         <div class="sender-name">きき上手AI（相談担当）</div>
         <div class="bubble">こんにちは！AIに頼みたいことをざっくり教えてください。
-「旅行の計画を立てたい」「子どもに勉強を教えたい」「文章を直したい」など、思いつくままで大丈夫です。質問しながら一緒に整理しましょう！</div>
+「旅行の計画を立てたい」「子どもに勉強を教えたい」「文章を直したい」など、思いつくままで大丈夫です。文字でも「🎤 音声」でも入力できます！</div>
       </div>
     </div>
+    <div id="chatVoiceStatus" class="voice-status" role="status" aria-live="polite">
+      <span>🎙️ 音声を聞き取っています... 話し終わったら「停止」または「送信」を押してください。</span>
+    </div>
     <div class="chat-input-area">
-      <textarea id="chatInput" placeholder="メッセージを入力（Shift+Enterで改行、Enterで送信）" onkeydown="handleChatKey(event)"></textarea>
+      <textarea id="chatInput" placeholder="入力または「🎤 音声」で話しかける" onkeydown="handleChatKey(event)"></textarea>
+      <button type="button" class="btn-voice" id="chatVoiceBtn" onclick="toggleVoiceInput('chatInput', 'chatVoiceBtn', 'chatVoiceStatus')" title="音声で入力">🎤 音声</button>
       <button type="button" class="btn-line" id="sendChatBtn" onclick="sendChatMessage()">送信</button>
     </div>
     <div class="next-step-hint">
@@ -615,7 +668,13 @@
     <div class="card-body">
       <div class="followup-form">
         <textarea id="followupInput" placeholder="例：「もう少し具体例を増やしてください」「3番目の項目を詳しく教えて」など"></textarea>
-        <button type="button" class="btn-primary" id="followupBtn" onclick="sendFollowup()">追加質問する</button>
+        <div class="followup-actions">
+          <button type="button" class="btn-voice" id="followupVoiceBtn" onclick="toggleVoiceInput('followupInput', 'followupVoiceBtn', 'followupVoiceStatus')" title="音声で入力">🎤 音声</button>
+          <button type="button" class="btn-primary" id="followupBtn" onclick="sendFollowup()">追加質問する</button>
+        </div>
+      </div>
+      <div id="followupVoiceStatus" class="voice-status" style="margin-top:8px; border-radius:6px; border:1px solid #fecaca;" role="status" aria-live="polite">
+        <span>🎙️ 音声を聞き取っています... 話し終わったら「停止」を押してください。</span>
       </div>
       <div id="followupList" class="followup-list"></div>
     </div>
@@ -655,6 +714,11 @@
   let waitIntervalId = null;
   let waitStartTime = 0;
 
+  // 音声認識関連
+  const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null;
+  let activeVoiceTarget = null; // { inputId, btnId, statusId, baseText }
+
   window.onload = () => {
     const savedKey = localStorage.getItem('gemini_meta_api_key');
     const savedPersona = localStorage.getItem('gemini_meta_persona');
@@ -685,7 +749,128 @@
     if (savedFallback !== null) {
       document.getElementById('fallbackCheck').checked = savedFallback === 'true';
     }
+
+    initVoiceRecognition();
   };
+
+  function initVoiceRecognition() {
+    if (!SpeechRecognitionAPI) {
+      // 非対応ブラウザでは音声ボタンを隠す
+      ['chatVoiceBtn', 'followupVoiceBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+      });
+      return;
+    }
+
+    recognition = new SpeechRecognitionAPI();
+    recognition.lang = 'ja-JP';
+    recognition.interimResults = true;
+    recognition.continuous = true;
+
+    recognition.onresult = (event) => {
+      if (!activeVoiceTarget) return;
+      let finalTranscript = '';
+      let interimTranscript = '';
+
+      for (let i = 0; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += transcript;
+        } else {
+          interimTranscript += transcript;
+        }
+      }
+
+      const inputEl = document.getElementById(activeVoiceTarget.inputId);
+      const prefix = activeVoiceTarget.baseText ? activeVoiceTarget.baseText + ' ' : '';
+      inputEl.value = prefix + finalTranscript + interimTranscript;
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed') {
+        alert('マイクの使用が許可されていません。ブラウザの設定でマイクのアクセスを許可してください。');
+      } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        alert(`音声認識エラー: ${event.error}`);
+      }
+      stopVoiceInput();
+    };
+
+    recognition.onend = () => {
+      // 意図せず途切れた場合も含めてUIを通常状態に戻す
+      if (activeVoiceTarget) {
+        stopVoiceInput(true);
+      }
+    };
+  }
+
+  function toggleVoiceInput(inputId, btnId, statusId) {
+    if (!recognition) {
+      alert('お使いのブラウザは音声入力に対応していません。');
+      return;
+    }
+
+    // すでに同じ欄で録音中なら停止
+    if (activeVoiceTarget && activeVoiceTarget.inputId === inputId) {
+      stopVoiceInput();
+      return;
+    }
+
+    // 別の欄で録音中だった場合は先に停止
+    if (activeVoiceTarget) {
+      stopVoiceInput();
+    }
+
+    const inputEl = document.getElementById(inputId);
+    const btnEl = document.getElementById(btnId);
+    const statusEl = document.getElementById(statusId);
+
+    activeVoiceTarget = {
+      inputId,
+      btnId,
+      statusId,
+      baseText: inputEl.value.trim()
+    };
+
+    btnEl.classList.add('recording');
+    btnEl.textContent = '⏹ 停止';
+    if (statusEl) statusEl.classList.add('active');
+
+    try {
+      recognition.start();
+    } catch (e) {
+      stopVoiceInput();
+    }
+  }
+
+  function stopVoiceInput(fromOnEnd = false) {
+    if (!activeVoiceTarget) return;
+    const { inputId, btnId, statusId } = activeVoiceTarget;
+    activeVoiceTarget = null;
+
+    const btnEl = document.getElementById(btnId);
+    const statusEl = document.getElementById(statusId);
+    const inputEl = document.getElementById(inputId);
+
+    if (btnEl) {
+      btnEl.classList.remove('recording');
+      btnEl.textContent = '🎤 音声';
+    }
+    if (statusEl) {
+      statusEl.classList.remove('active');
+    }
+    if (inputEl) {
+      inputEl.focus();
+    }
+
+    if (!fromOnEnd && recognition) {
+      try {
+        recognition.stop();
+      } catch (e) {
+        // すでに停止済みの場合は無視
+      }
+    }
+  }
 
   function getSelectedModel() {
     const selectVal = document.getElementById('modelSelect').value;
@@ -904,6 +1089,8 @@
   }
 
   async function sendChatMessage() {
+    if (activeVoiceTarget) stopVoiceInput();
+
     const inputEl = document.getElementById('chatInput');
     const text = inputEl.value.trim();
     if (!text) return;
@@ -956,6 +1143,7 @@ LINEのメッセージのように、簡潔で親しみやすい日本語で返�
   }
 
   function clearChat() {
+    if (activeVoiceTarget) stopVoiceInput();
     chatHistory = [];
     const win = document.getElementById('chatWindow');
     win.innerHTML = `
@@ -1053,6 +1241,8 @@ ${conversationLog}`;
 
   // STEP 4: 初回回答に対する追加確認
   async function sendFollowup() {
+    if (activeVoiceTarget) stopVoiceInput();
+
     if (executionHistory.length === 0) {
       alert('先にSTEP 3で初回回答を生成してください。');
       return;
