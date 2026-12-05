@@ -332,6 +332,9 @@
       flex: 1;
       resize: none;
       height: 46px;
+      min-height: 46px;
+      max-height: 160px;
+      overflow-y: auto;
       padding: 10px;
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -484,6 +487,7 @@
     .followup-form textarea {
       flex: 1;
       min-height: 56px;
+      max-height: 200px;
       padding: 10px;
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -755,6 +759,11 @@
       document.getElementById('fallbackCheck').checked = savedFallback === 'true';
     }
 
+    ['chatInput', 'followupInput'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', () => autoGrowTextarea(el));
+    });
+
     initVoiceRecognition();
   };
 
@@ -782,11 +791,22 @@
     if (focusInput && inputEl) inputEl.focus();
   }
 
+  // 入力欄を内容に合わせて高さ自動調整し、末尾（最新の入力）が見えるようにする
+  function autoGrowTextarea(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    const minH = parseInt(getComputedStyle(el).minHeight, 10) || 0;
+    const maxH = parseInt(getComputedStyle(el).maxHeight, 10) || 160;
+    el.style.height = Math.min(Math.max(el.scrollHeight + 2, minH), maxH) + 'px';
+    el.scrollTop = el.scrollHeight;
+  }
+
   function renderVoiceText(t) {
     const el = document.getElementById(t.inputId);
     if (!el) return;
     const prefix = t.base ? t.base + ' ' : '';
     el.value = (prefix + t.committed + t.segText).trim();
+    autoGrowTextarea(el);
   }
 
   function clearVoiceTimers() {
@@ -866,6 +886,7 @@
       }
       t.segText = s;
       t.gotResult = true;
+      t.lastActivity = Date.now();
       renderVoiceText(t);
       armListenWatchdog(r);
     };
@@ -883,7 +904,8 @@
         finishVoiceSession(true);
         alert('音声認識のネットワークエラーです。通信状態を確認してください。');
       }
-      // no-speech / aborted などは onend 側で再開判定する
+      // no-speech / aborted などは onend 側で再開判定する（原因表示用に記録）
+      if (activeVoiceTarget) activeVoiceTarget.lastError = code;
     };
 
     r.onend = () => {
@@ -899,16 +921,24 @@
       t.segText = '';
       renderVoiceText(t);
 
+      let delay = 250;
       if (t.segStarted) {
-        t.idleCount = t.gotResult ? 0 : t.idleCount + 1;
+        const dur = Date.now() - t.segStartTime;
+        // 開始直後に結果なしで終わる「即終了」が続く場合は間隔を空けて再試行
+        t.quickEnds = (!t.gotResult && dur < 1000) ? t.quickEnds + 1 : 0;
+        delay = Math.min(250 + t.quickEnds * 300, 1500);
         t.segStarted = false;
       }
-      // 無音が続いたら自動停止（マイクを開きっぱなしにしない）
-      if (t.idleCount >= 3) {
-        finishVoiceSession(true);
+      if (t.quickEnds >= 10) {
+        finishVoiceSession(true, 'マイクに接続できないため停止しました' + (t.lastError ? '（' + t.lastError + '）' : '') + '。もう一度ボタンを押してください。');
         return;
       }
-      scheduleVoiceStart(250);
+      // 長時間まったく発話がなければ自動停止（マイクを開きっぱなしにしない）
+      if (Date.now() - t.lastActivity > 30000) {
+        finishVoiceSession(true, '30秒間発話がなかったため自動停止しました。');
+        return;
+      }
+      scheduleVoiceStart(delay);
     };
 
     return r;
@@ -925,6 +955,7 @@
     t.segText = '';
     t.gotResult = false;
     t.segStarted = true;
+    t.segStartTime = Date.now();
     recState = 'starting';
 
     try {
@@ -940,7 +971,22 @@
   }
 
   // ユーザー操作・エラー・無音継続のいずれでも、ここで確実に終了する
-  function finishVoiceSession(focusInput = false) {
+  function showVoiceNotice(t, msg) {
+    const statusEl = document.getElementById(t.statusId);
+    if (!statusEl) return;
+    const span = statusEl.querySelector('span');
+    if (!span) return;
+    if (!statusEl.dataset.orig) statusEl.dataset.orig = span.textContent;
+    span.textContent = 'ℹ️ ' + msg;
+    statusEl.classList.add('active');
+    setTimeout(() => {
+      if (activeVoiceTarget && activeVoiceTarget.statusId === t.statusId) return;
+      statusEl.classList.remove('active');
+      span.textContent = statusEl.dataset.orig;
+    }, 10000);
+  }
+
+  function finishVoiceSession(focusInput = false, reason = '') {
     const t = activeVoiceTarget;
     if (!t) return;
 
@@ -954,6 +1000,7 @@
       armStopWatchdog();
     }
     setVoiceUiIdle(t, focusInput);
+    if (reason) showVoiceNotice(t, reason);
   }
 
   function stopVoiceInput() {
@@ -985,7 +1032,10 @@
       segText: '',
       gotResult: false,
       segStarted: false,
-      idleCount: 0,
+      segStartTime: 0,
+      lastActivity: Date.now(),
+      quickEnds: 0,
+      lastError: '',
       hardResets: 0,
       wantRunning: true
     };
@@ -996,7 +1046,11 @@
       btnEl.classList.add('recording');
       btnEl.textContent = '⏹ 停止';
     }
-    if (statusEl) statusEl.classList.add('active');
+    if (statusEl) {
+      const sp = statusEl.querySelector('span');
+      if (sp && statusEl.dataset.orig) sp.textContent = statusEl.dataset.orig;
+      statusEl.classList.add('active');
+    }
 
     // ボタン操作と同じ流れで開始（iOS対策）。前回の終了待ちなら onend / ウォッチドッグが開始する
     startRec();
@@ -1004,7 +1058,7 @@
 
   // 画面が隠れたら音声入力を止める（バックグラウンドで固まるのを防ぐ）
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) finishVoiceSession(false);
+    if (document.hidden) finishVoiceSession(false, '画面が非表示になったため音声入力を停止しました。');
   });
 
   function getSelectedModel() {
@@ -1232,6 +1286,7 @@
 
     const sendBtn = document.getElementById('sendChatBtn');
     inputEl.value = '';
+    autoGrowTextarea(inputEl);
     sendBtn.disabled = true;
 
     appendBubble('user', text);
@@ -1392,6 +1447,7 @@ ${conversationLog}`;
 
     btn.disabled = true;
     inputEl.value = '';
+    autoGrowTextarea(inputEl);
 
     const itemDiv = document.createElement('div');
     itemDiv.className = 'followup-item';
@@ -1448,6 +1504,8 @@ ${conversationLog}`;
     document.getElementById('initialResponseArea').textContent = 'ここに選択した先生レベル（ペルソナ）に合わせた日本語の回答が表示されます。';
     document.getElementById('followupList').innerHTML = '';
     document.getElementById('followupInput').value = '';
+    autoGrowTextarea(document.getElementById('followupInput'));
+    autoGrowTextarea(document.getElementById('chatInput'));
   }
 </script>
 
