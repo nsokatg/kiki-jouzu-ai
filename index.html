@@ -714,10 +714,15 @@
   let waitIntervalId = null;
   let waitStartTime = 0;
 
-  // 音声認識関連（停止ボタンを押すまで自動再開する版）
+  // 音声認識関連（インスタンス再利用・状態管理・ウォッチドッグ版）
   const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let recognition = null;
-  let activeVoiceTarget = null; // { inputId, btnId, statusId, base, committed, segText, rec, ... }
+  let rec = null;                 // 再利用する認識インスタンス
+  let recState = 'idle';          // idle | starting | listening | stopping
+  let activeVoiceTarget = null;   // 現在の音声入力セッション
+  let restartTimer = null;
+  let startTimer = null;
+  let stopTimer = null;
+  let listenTimer = null;
 
   window.onload = () => {
     const savedKey = localStorage.getItem('gemini_meta_api_key');
@@ -784,44 +789,77 @@
     el.value = (prefix + t.committed + t.segText).trim();
   }
 
-  // ユーザー操作・エラー・無音継続のいずれでも、ここで確実に終了する
-  function finishVoiceSession(focusInput = false) {
-    const t = activeVoiceTarget;
-    if (!t) return;
+  function clearVoiceTimers() {
+    clearTimeout(startTimer);
+    clearTimeout(stopTimer);
+    clearTimeout(listenTimer);
+  }
 
-    t.userStopped = true;
-    clearTimeout(t.restartTimer);
-    activeVoiceTarget = null;
-    recognition = null;
+  // 一定時間 onend が来なければ強制的にインスタンスを作り直す
+  function armStopWatchdog() {
+    clearTimeout(stopTimer);
+    stopTimer = setTimeout(() => {
+      if (recState === 'stopping' || recState === 'listening') hardResetRec();
+    }, 1500);
+  }
 
-    const rec = t.rec;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try { rec.stop(); } catch (e) { /* 無視 */ }
+  // 聞き取り中に長時間なにも起きない場合は一度止めて再開させる
+  function armListenWatchdog(r) {
+    clearTimeout(listenTimer);
+    listenTimer = setTimeout(() => {
+      if (r === rec && recState === 'listening') {
+        recState = 'stopping';
+        try { r.stop(); } catch (e) { /* 無視 */ }
+        armStopWatchdog();
+      }
+    }, 15000);
+  }
+
+  function scheduleVoiceStart(ms) {
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(startRec, ms);
+  }
+
+  // 固まった認識インスタンスを破棄して作り直す
+  function hardResetRec() {
+    clearVoiceTimers();
+    const old = rec;
+    rec = null;
+    recState = 'idle';
+    if (old) {
+      old.onstart = old.onresult = old.onerror = old.onend = null;
+      try { old.abort(); } catch (e) { /* 無視 */ }
     }
-    setVoiceUiIdle(t, focusInput);
+    const t = activeVoiceTarget;
+    if (t && t.wantRunning) {
+      t.hardResets = (t.hardResets || 0) + 1;
+      if (t.hardResets > 3) {
+        finishVoiceSession(true);
+        alert('音声認識が応答しません。ページを再読み込みしてからもう一度お試しください。');
+        return;
+      }
+      scheduleVoiceStart(500);
+    }
   }
 
-  function stopVoiceInput() {
-    finishVoiceSession(true);
-  }
+  function createRec() {
+    const r = new SpeechRecognitionAPI();
+    r.lang = 'ja-JP';
+    r.interimResults = true;
+    r.continuous = false;
+    r.maxAlternatives = 1;
 
-  // 1区間ぶんの認識を開始（区切りで終わったら onend から再度呼ばれる）
-  function startVoiceSegment(t) {
-    if (activeVoiceTarget !== t) return;
+    r.onstart = () => {
+      if (r !== rec) return;
+      clearTimeout(startTimer);
+      recState = 'listening';
+      armListenWatchdog(r);
+    };
 
-    const rec = new SpeechRecognitionAPI();
-    rec.lang = 'ja-JP';
-    rec.interimResults = true;
-    rec.continuous = false;
-
-    t.segText = '';
-    t.gotResult = false;
-
-    rec.onresult = (event) => {
-      if (activeVoiceTarget !== t || t.rec !== rec) return;
+    r.onresult = (event) => {
+      if (r !== rec) return;
+      const t = activeVoiceTarget;
+      if (!t || !t.wantRunning) return;
       let s = '';
       for (let i = 0; i < event.results.length; i++) {
         s += event.results[i][0].transcript;
@@ -829,10 +867,11 @@
       t.segText = s;
       t.gotResult = true;
       renderVoiceText(t);
+      armListenWatchdog(r);
     };
 
-    rec.onerror = (event) => {
-      if (activeVoiceTarget !== t || t.rec !== rec) return;
+    r.onerror = (event) => {
+      if (r !== rec) return;
       const code = event.error;
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         finishVoiceSession(true);
@@ -847,43 +886,78 @@
       // no-speech / aborted などは onend 側で再開判定する
     };
 
-    rec.onend = () => {
-      if (activeVoiceTarget !== t || t.rec !== rec) return;
+    r.onend = () => {
+      if (r !== rec) return;
+      clearVoiceTimers();
+      recState = 'idle';
 
-      // 今回の区間の認識結果を確定して次へ
+      const t = activeVoiceTarget;
+      if (!t || !t.wantRunning) return;
+
+      // 今回の区間の結果を確定
       t.committed += t.segText;
       t.segText = '';
       renderVoiceText(t);
 
-      if (t.gotResult) {
-        t.idleCount = 0;
-      } else {
-        t.idleCount++;
+      if (t.segStarted) {
+        t.idleCount = t.gotResult ? 0 : t.idleCount + 1;
+        t.segStarted = false;
       }
       // 無音が続いたら自動停止（マイクを開きっぱなしにしない）
       if (t.idleCount >= 3) {
         finishVoiceSession(true);
         return;
       }
-
-      // 少し待ってから新しいインスタンスで再開（即時再開は失敗しやすい）
-      t.restartTimer = setTimeout(() => startVoiceSegment(t), 300);
+      scheduleVoiceStart(250);
     };
 
-    t.rec = rec;
-    recognition = rec;
+    return r;
+  }
+
+  // 認識を1区間開始する（必ず idle のときだけ開始。そうでなければ onend / ウォッチドッグが再呼び出しする）
+  function startRec() {
+    const t = activeVoiceTarget;
+    if (!t || !t.wantRunning) return;
+    if (recState !== 'idle') return;
+
+    if (!rec) rec = createRec();
+
+    t.segText = '';
+    t.gotResult = false;
+    t.segStarted = true;
+    recState = 'starting';
 
     try {
       rec.start();
+      clearTimeout(startTimer);
+      // 許可ダイアログの時間を見込んで長めに待つ
+      startTimer = setTimeout(() => {
+        if (recState === 'starting') hardResetRec();
+      }, 15000);
     } catch (e) {
-      t.startFailCount = (t.startFailCount || 0) + 1;
-      if (t.startFailCount >= 3) {
-        finishVoiceSession(true);
-        alert('音声入力を開始できませんでした。もう一度ボタンを押してください。');
-      } else {
-        t.restartTimer = setTimeout(() => startVoiceSegment(t), 400);
-      }
+      hardResetRec();
     }
+  }
+
+  // ユーザー操作・エラー・無音継続のいずれでも、ここで確実に終了する
+  function finishVoiceSession(focusInput = false) {
+    const t = activeVoiceTarget;
+    if (!t) return;
+
+    t.wantRunning = false;
+    activeVoiceTarget = null;
+    clearTimeout(restartTimer);
+
+    if (rec && recState !== 'idle') {
+      recState = 'stopping';
+      try { rec.abort(); } catch (e) { /* 無視 */ }
+      armStopWatchdog();
+    }
+    setVoiceUiIdle(t, focusInput);
+  }
+
+  function stopVoiceInput() {
+    finishVoiceSession(true);
   }
 
   function toggleVoiceInput(inputId, btnId, statusId) {
@@ -910,11 +984,10 @@
       committed: '',
       segText: '',
       gotResult: false,
+      segStarted: false,
       idleCount: 0,
-      startFailCount: 0,
-      userStopped: false,
-      restartTimer: null,
-      rec: null
+      hardResets: 0,
+      wantRunning: true
     };
 
     activeVoiceTarget = target;
@@ -925,8 +998,14 @@
     }
     if (statusEl) statusEl.classList.add('active');
 
-    startVoiceSegment(target);
+    // ボタン操作と同じ流れで開始（iOS対策）。前回の終了待ちなら onend / ウォッチドッグが開始する
+    startRec();
   }
+
+  // 画面が隠れたら音声入力を止める（バックグラウンドで固まるのを防ぐ）
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) finishVoiceSession(false);
+  });
 
   function getSelectedModel() {
     const selectVal = document.getElementById('modelSelect').value;
