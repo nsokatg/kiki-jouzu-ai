@@ -853,12 +853,7 @@
     const t = activeVoiceTarget;
     if (t && t.wantRunning) {
       t.hardResets = (t.hardResets || 0) + 1;
-      if (t.hardResets > 3) {
-        finishVoiceSession(true);
-        alert('音声認識が応答しません。ページを再読み込みしてからもう一度お試しください。');
-        return;
-      }
-      scheduleVoiceStart(500);
+      scheduleVoiceStart(Math.min(500 * t.hardResets, 3000));
     }
   }
 
@@ -873,6 +868,10 @@
       if (r !== rec) return;
       clearTimeout(startTimer);
       recState = 'listening';
+      if (activeVoiceTarget) {
+        activeVoiceTarget.started = true;
+        activeVoiceTarget.hardResets = 0;
+      }
       armListenWatchdog(r);
     };
 
@@ -894,15 +893,14 @@
     r.onerror = (event) => {
       if (r !== rec) return;
       const code = event.error;
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
+      const t0 = activeVoiceTarget;
+      // 最初の開始時に許可されなかった場合のみ停止（聞き取りに成功した後のエラーでは止めず再試行する）
+      if (t0 && !t0.started && (code === 'not-allowed' || code === 'service-not-allowed')) {
         finishVoiceSession(true);
         alert('マイクの使用が許可されていません。ブラウザの設定でマイクのアクセスを許可してください。');
-      } else if (code === 'audio-capture') {
+      } else if (t0 && !t0.started && code === 'audio-capture') {
         finishVoiceSession(true);
         alert('マイクを検出できません。別のアプリがマイクを使用中か確認してください。');
-      } else if (code === 'network') {
-        finishVoiceSession(true);
-        alert('音声認識のネットワークエラーです。通信状態を確認してください。');
       }
       // no-speech / aborted などは onend 側で再開判定する（原因表示用に記録）
       if (activeVoiceTarget) activeVoiceTarget.lastError = code;
@@ -929,15 +927,7 @@
         delay = Math.min(250 + t.quickEnds * 300, 1500);
         t.segStarted = false;
       }
-      if (t.quickEnds >= 10) {
-        finishVoiceSession(true, 'マイクに接続できないため停止しました' + (t.lastError ? '（' + t.lastError + '）' : '') + '。もう一度ボタンを押してください。');
-        return;
-      }
-      // 長時間まったく発話がなければ自動停止（マイクを開きっぱなしにしない）
-      if (Date.now() - t.lastActivity > 30000) {
-        finishVoiceSession(true, '30秒間発話がなかったため自動停止しました。');
-        return;
-      }
+      // 自動では停止しない。停止ボタンが押されるまで、間隔を空けながら再開を続ける
       scheduleVoiceStart(delay);
     };
 
@@ -1036,6 +1026,7 @@
       lastActivity: Date.now(),
       quickEnds: 0,
       lastError: '',
+      started: false,
       hardResets: 0,
       wantRunning: true
     };
@@ -1055,11 +1046,6 @@
     // ボタン操作と同じ流れで開始（iOS対策）。前回の終了待ちなら onend / ウォッチドッグが開始する
     startRec();
   }
-
-  // 画面が隠れたら音声入力を止める（バックグラウンドで固まるのを防ぐ）
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) finishVoiceSession(false, '画面が非表示になったため音声入力を停止しました。');
-  });
 
   function getSelectedModel() {
     const selectVal = document.getElementById('modelSelect').value;
